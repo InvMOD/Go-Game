@@ -12,6 +12,8 @@
                 "-IC:\\raylib\\raylib\\src",
                 "Board\\board.cpp",
                 "Board\\board_test.cpp",
+                "Bot\\bot.cpp",
+                "Bot\\fastboard.cpp",
                 "C:\\raylib\\raylib\\src\\libraylib.a",
                 "-lopengl32",
                 "-lgdi32",

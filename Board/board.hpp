@@ -18,12 +18,15 @@ struct BoardPoint {
 }; 
 
 struct BoardScore {
+    int blackStones;
+    int whiteStones;
     int blackTerritory;
     int whiteTerritory;
     int blackCaptures;
     int whiteCaptures;
-    int blackTotal;
-    int whiteTotal;
+    float komi;
+    float blackTotal;
+    float whiteTotal;
 }; 
 
 struct BoardState {
@@ -31,6 +34,7 @@ struct BoardState {
     int currentTurn;
     int blackCaptures;
     int whiteCaptures;
+    int consecutivePasses;
     BoardPoint lastMove;
     uint64_t hash;
 };
@@ -47,15 +51,18 @@ public:
     int currentTurn;
     int blackCaptures;
     int whiteCaptures;
+    int consecutivePasses;
+    float komi = 5.5f;
     BoardPoint lastMove;
     uint64_t currentHash;
     std::vector<BoardState> history;
 
     Board();
-    ~Board();
     void reset();
     void setTurn(int b);
     bool applyMove(BoardPoint t);
+    void pass();
+    bool isGameOver() const;
     bool undo();
     bool canUndo() const;
     void updateLayout(int screenWidth, int screenHeight);
@@ -71,6 +78,7 @@ public:
 
     bool isSuperko(uint64_t hash) const;
     static uint64_t computeHash(const Stone b[BOARD_SIZE][BOARD_SIZE]);
+    static uint64_t getZobristKey(int r, int c, Stone stone);
     static void initZobrist();
 
     void DrawBase() const; 
@@ -78,21 +86,16 @@ public:
     void DrawGhost(BoardPoint hoverPoint, Stone currentTurn) const;
     void DrawTerritory() const;
 
-    void initAudio();
-    void playStoneSound();
-    void closeAudio();
-
     static void getGroupAndLiberties(const Stone b[BOARD_SIZE][BOARD_SIZE], int startR, int startC,
                                      std::vector<BoardPoint>& group, std::set<std::pair<int, int>>& liberties);
     static void getTerritory(const Stone b[BOARD_SIZE][BOARD_SIZE], Stone territoryMap[BOARD_SIZE][BOARD_SIZE],
                              int& blackTerritory, int& whiteTerritory);
 
 private: 
+    void saveHistoryState();
+
     Color woodColor = {220, 179, 92, 255}; // RGB Color
     Color lineDarkColor = {50, 35, 20, 255}; 
     Color blackStoneColor = {25, 25, 25, 255};
     Color whiteStoneColor = {245, 245, 245, 255};
-
-    std::vector<Sound> stoneSounds;
-    bool audioLoaded = false;
 };

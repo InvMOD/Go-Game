@@ -45,8 +45,7 @@ void Board::playStoneSound() {
 
     int idx = GetRandomValue(0, static_cast<int>(stoneSounds.size()) - 1);
     Sound sound = stoneSounds[idx];
-
-    // Pitch variation: 96% to 104% (0.96f - 1.04f) to prevent machine-gun effect
+    
     float pitch = static_cast<float>(GetRandomValue(96, 104)) / 100.0f;
     SetSoundPitch(sound, pitch);
     SetSoundVolume(sound, 0.90f);

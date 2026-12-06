@@ -1,6 +1,7 @@
 #include "board.hpp"
 #include "../lib/raylib.h"
 #include "../UI Game/menu.hpp"
+#include "../Bot/bot.hpp"
 
 int main(){
     int screenWidth = 696;
@@ -12,11 +13,15 @@ int main(){
     SetTargetFPS(60);
 
     Board board;
-    board.initAudio();
     board.setTurn(1);
     board.updateLayout(screenWidth, screenHeight);
     bool menuOpen = true;
     bool showScore = false;
+
+    // 0: PvP, 1: Easy, 2: Medium, 3: Hard, 4: Adaptive
+    int gameMode = 0;
+    const char* modeNames[] = {"PvP", "Bot: Easy", "Bot: Medium", "Bot: Hard", "Bot: Adaptive"};
+    float botDelayTimer = 0.0f;
 
     while(!WindowShouldClose()){
         if (IsWindowResized()) {
@@ -34,14 +39,65 @@ int main(){
                 SetMouseCursor(MOUSE_CURSOR_DEFAULT);
             }
         } else {
-            BoardPoint hoverPoint = board.ScreenToBoard(mouse);
-            if (IsKeyPressed(KEY_U)) board.undo();
-            if (IsKeyPressed(KEY_S)) showScore = !showScore;
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) board.applyMove(hoverPoint);
-            if (IsKeyPressed(KEY_R)){
+            if (IsKeyPressed(KEY_M)) {
+                gameMode = (gameMode + 1) % 5;
+                botDelayTimer = 0.0f;
+            }
+
+            if (IsKeyPressed(KEY_S)) {
+                showScore = !showScore;
+            }
+
+            if (IsKeyPressed(KEY_R)) {
                 board.reset();
                 board.setTurn(1);
                 showScore = false;
+                botDelayTimer = 0.0f;
+            }
+
+            if (IsKeyPressed(KEY_U)) {
+                if (gameMode == 0) {
+                    board.undo();
+                } else {
+                    if (board.currentTurn == 1 && board.history.size() >= 2) {
+                        board.undo();
+                        board.undo();
+                    } else if (board.currentTurn == 2) {
+                        board.undo();
+                    }
+                }
+                botDelayTimer = 0.0f;
+            }
+
+            bool isBotTurn = (gameMode > 0) && (board.currentTurn == 2) && !board.isGameOver();
+
+            if (!isBotTurn && !board.isGameOver()) {
+                if (IsKeyPressed(KEY_P)) {
+                    board.pass();
+                    botDelayTimer = 0.0f;
+                }
+                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                    BoardPoint hoverPoint = board.ScreenToBoard(mouse);
+                    if (board.applyMove(hoverPoint)) {
+                        botDelayTimer = 0.0f;
+                    }
+                }
+            } else if (isBotTurn) {
+                botDelayTimer += GetFrameTime();
+                if (botDelayTimer >= 0.25f) {
+                    BotLevel level = BotLevel::Adaptive;
+                    if (gameMode == 1) level = BotLevel::Easy;
+                    else if (gameMode == 2) level = BotLevel::Medium;
+                    else if (gameMode == 3) level = BotLevel::Hard;
+
+                    BoardPoint botMove = GoBot::chooseMove(board, Stone::White, level);
+                    if (botMove.r == -1 && botMove.c == -1) {
+                        board.pass();
+                    } else {
+                        board.applyMove(botMove);
+                    }
+                    botDelayTimer = 0.0f;
+                }
             }
         }
 
@@ -51,59 +107,70 @@ int main(){
             } else {
                 ClearBackground(RAYWHITE);
 
-                // Vẽ bàn cờ gỗ và lưới
+                // Ve ban co go va luoi
                 board.DrawBase();
 
-                if (showScore) {
+                if (showScore || board.isGameOver()) {
                     board.DrawTerritory();
                 }
 
-                // Vẽ quân cờ mờ khi rê chuột (Ghost stone)
-                BoardPoint hoverPoint = board.ScreenToBoard(mouse);
-                Stone currentTurnStone = (board.currentTurn == 1) ? Stone::Black : Stone::White;
-                board.DrawGhost(hoverPoint, currentTurnStone);
+                // Ve quan co mo khi re chuot (Ghost stone)
+                if (!board.isGameOver() && !(gameMode > 0 && board.currentTurn == 2)) {
+                    BoardPoint hoverPoint = board.ScreenToBoard(mouse);
+                    Stone currentTurnStone = (board.currentTurn == 1) ? Stone::Black : Stone::White;
+                    board.DrawGhost(hoverPoint, currentTurnStone);
+                }
 
-                // Vẽ các quân cờ đã đặt
+                // Ve cac quan co da dat
                 board.DrawStones();
                 
-                // Vẽ giao diện thông tin
-                DrawText(board.currentTurn == static_cast<int>(Stone::Black) ? "Turn: BLACK" : "Turn: WHITE", 16, 14, 20, BLACK);
-                DrawText(TextFormat("Captures - B: %d | W: %d", board.blackCaptures, board.whiteCaptures), 16, 36, 15, DARKGRAY);
+                // Ve giao dien thong tin
+                if (board.isGameOver()) {
+                    DrawText("GAME OVER (2 Passes)", 16, 14, 20, RED);
+                } else {
+                    const char* turnText = (board.currentTurn == static_cast<int>(Stone::Black)) ? "Turn: BLACK" : "Turn: WHITE";
+                    if (board.consecutivePasses == 1) {
+                        DrawText(TextFormat("%s (Prev Passed)", turnText), 16, 14, 19, MAROON);
+                    } else {
+                        DrawText(turnText, 16, 14, 20, BLACK);
+                    }
+                }
+
+                DrawText(TextFormat("Mode [M]: %s | Captures B:%d W:%d", modeNames[gameMode], board.blackCaptures, board.whiteCaptures), 16, 36, 14, DARKGRAY);
                 
-                const char* guideText = "Press [U] Undo | [S] Score | [R] Reset";
-                int guideFontSize = 17;
+                const char* guideText = "[P] Pass | [U] Undo | [S] Score | [R] Reset";
+                int guideFontSize = 15;
                 int guideWidth = MeasureText(guideText, guideFontSize);
                 DrawText(guideText, screenWidth - guideWidth - 16, 16, guideFontSize, DARKGRAY);
 
-                if (showScore) {
+                if (showScore || board.isGameOver()) {
                     BoardScore score = board.calculateScore();
-                    int boxW = 340;
-                    int boxH = 76;
+                    int boxW = 390;
+                    int boxH = 78;
                     int boxX = (screenWidth - boxW) / 2;
                     int boxY = screenHeight - boxH - 10;
 
-                    DrawRectangle(boxX, boxY, boxW, boxH, ColorAlpha(WHITE, 0.92f));
+                    DrawRectangle(boxX, boxY, boxW, boxH, ColorAlpha(WHITE, 0.94f));
                     DrawRectangleLines(boxX, boxY, boxW, boxH, DARKGRAY);
 
-                    DrawText(TextFormat("Black: %d (Territory: %d, Captures: %d)", score.blackTotal, score.blackTerritory, score.blackCaptures), boxX + 12, boxY + 10, 15, BLACK);
-                    DrawText(TextFormat("White: %d (Territory: %d, Captures: %d)", score.whiteTotal, score.whiteTerritory, score.whiteCaptures), boxX + 12, boxY + 30, 15, DARKGRAY);
+                    DrawText(TextFormat("Black: %.1f (Stones: %d, Territory: %d)", score.blackTotal, score.blackStones, score.blackTerritory), boxX + 12, boxY + 10, 15, BLACK);
+                    DrawText(TextFormat("White: %.1f (Stones: %d, Territory: %d, Komi: %.1f)", score.whiteTotal, score.whiteStones, score.whiteTerritory, score.komi), boxX + 12, boxY + 30, 15, DARKGRAY);
 
                     const char* resultText = "Tied game!";
                     Color resultColor = DARKGRAY;
                     if (score.blackTotal > score.whiteTotal) {
-                        resultText = TextFormat("Black leads by %d pts!", score.blackTotal - score.whiteTotal);
+                        resultText = TextFormat("Black %s by %.1f pts!", board.isGameOver() ? "WINS" : "leads", score.blackTotal - score.whiteTotal);
                         resultColor = BLACK;
                     } else if (score.whiteTotal > score.blackTotal) {
-                        resultText = TextFormat("White leads by %d pts!", score.whiteTotal - score.blackTotal);
+                        resultText = TextFormat("White %s by %.1f pts!", board.isGameOver() ? "WINS" : "leads", score.whiteTotal - score.blackTotal);
                         resultColor = DARKBLUE;
                     }
-                    DrawText(resultText, boxX + 12, boxY + 50, 15, resultColor);
+                    DrawText(resultText, boxX + 12, boxY + 51, 15, resultColor);
                 }
             }
         EndDrawing();
     }
 
-    board.closeAudio();
     CloseWindow();
     return 0;
 }

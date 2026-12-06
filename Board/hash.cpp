@@ -17,6 +17,11 @@ void Board::initZobrist() {
     zobristInitialized = true;
 }
 
+uint64_t Board::getZobristKey(int r, int c, Stone stone) {
+    initZobrist();
+    return zobristTable[r][c][static_cast<int>(stone)];
+}
+
 uint64_t Board::computeHash(const Stone b[BOARD_SIZE][BOARD_SIZE]) {
     initZobrist();
     uint64_t h = 0;

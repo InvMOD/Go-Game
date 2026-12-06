@@ -17,6 +17,7 @@ void Board::reset() {
     currentTurn = 1;
     blackCaptures = 0;
     whiteCaptures = 0;
+    consecutivePasses = 0;
     lastMove = {-1, -1};
     history.clear();
     currentHash = computeHash(grid);
@@ -37,7 +38,13 @@ Stone Board::GetStone(int r, int c) const {
 
 void Board::SetStone(int r, int c, Stone stone) {
     if (init(r, c)) {
+        if (grid[r][c] != Stone::Empty) {
+            currentHash ^= getZobristKey(r, c, grid[r][c]);
+        }
         grid[r][c] = stone;
+        if (stone != Stone::Empty) {
+            currentHash ^= getZobristKey(r, c, stone);
+        }
     }
 }
 
@@ -138,7 +145,24 @@ void Board::getTerritory(const Stone b[BOARD_SIZE][BOARD_SIZE], Stone territoryM
     }
 }
 
+void Board::saveHistoryState() {
+    BoardState state;
+    for (int i = 0; i < BOARD_SIZE; ++i) {
+        for (int j = 0; j < BOARD_SIZE; ++j) {
+            state.grid[i][j] = grid[i][j];
+        }
+    }
+    state.currentTurn = currentTurn;
+    state.blackCaptures = blackCaptures;
+    state.whiteCaptures = whiteCaptures;
+    state.consecutivePasses = consecutivePasses;
+    state.lastMove = lastMove;
+    state.hash = currentHash;
+    history.push_back(state);
+}
+
 bool Board::applyMove(BoardPoint t) {
+    if (isGameOver()) return false;
     if (!init(t.r, t.c) || grid[t.r][t.c] != Stone::Empty) return false;
 
     Stone myStone = (currentTurn == 1) ? Stone::Black : Stone::White;
@@ -152,6 +176,7 @@ bool Board::applyMove(BoardPoint t) {
     }
 
     tempGrid[t.r][t.c] = myStone;
+    uint64_t nextHash = currentHash ^ getZobristKey(t.r, t.c, myStone);
 
     const int dr[] = {-1, 1, 0, 0};
     const int dc[] = {0, 0, -1, 1};
@@ -168,6 +193,7 @@ bool Board::applyMove(BoardPoint t) {
             if (oppLibs.empty()) {
                 for (const auto& p : oppGroup) {
                     tempGrid[p.r][p.c] = Stone::Empty;
+                    nextHash ^= getZobristKey(p.r, p.c, oppStone);
                 }
                 capturedCount += static_cast<int>(oppGroup.size());
             }
@@ -181,25 +207,13 @@ bool Board::applyMove(BoardPoint t) {
 
     if (myLibs.empty()) return false;
 
-    // 2. Superko rule (Zobrist Hash check against all historical positions)
-    uint64_t nextHash = computeHash(tempGrid);
+    // 2. Superko rule (Incremental Zobrist XOR Hash check against all historical positions)
     if (isSuperko(nextHash)) {
         return false; // Repetition of previous board state in game history
     }
 
     // 3. Save current state to history before updating
-    BoardState state;
-    for (int i = 0; i < BOARD_SIZE; ++i) {
-        for (int j = 0; j < BOARD_SIZE; ++j) {
-            state.grid[i][j] = grid[i][j];
-        }
-    }
-    state.currentTurn = currentTurn;
-    state.blackCaptures = blackCaptures;
-    state.whiteCaptures = whiteCaptures;
-    state.lastMove = lastMove;
-    state.hash = currentHash;
-    history.push_back(state);
+    saveHistoryState();
 
     // 4. Update board
     for (int i = 0; i < BOARD_SIZE; ++i) {
@@ -214,11 +228,24 @@ bool Board::applyMove(BoardPoint t) {
         whiteCaptures += capturedCount;
     }
 
+    consecutivePasses = 0;
     lastMove = t;
     currentHash = nextHash;
     currentTurn = (currentTurn == 1) ? 2 : 1;
-    playStoneSound();
     return true;
+}
+
+void Board::pass() {
+    if (isGameOver()) return;
+
+    saveHistoryState();
+    consecutivePasses++;
+    lastMove = {-1, -1};
+    currentTurn = (currentTurn == 1) ? 2 : 1;
+}
+
+bool Board::isGameOver() const {
+    return consecutivePasses >= 2;
 }
 
 bool Board::undo() {
@@ -235,6 +262,7 @@ bool Board::undo() {
     currentTurn = prev.currentTurn;
     blackCaptures = prev.blackCaptures;
     whiteCaptures = prev.whiteCaptures;
+    consecutivePasses = prev.consecutivePasses;
     lastMove = prev.lastMove;
     currentHash = prev.hash;
     return true;
@@ -244,18 +272,34 @@ bool Board::canUndo() const {
     return !history.empty();
 }
 
+// Chinese Area Scoring: Stones on board + Surrounded territory (+ Komi for White)
 BoardScore Board::calculateScore() const {
     Stone territoryMap[BOARD_SIZE][BOARD_SIZE];
     int blackTerritory = 0;
     int whiteTerritory = 0;
     getTerritory(grid, territoryMap, blackTerritory, whiteTerritory);
 
+    int blackStones = 0;
+    int whiteStones = 0;
+    for (int r = 0; r < BOARD_SIZE; ++r) {
+        for (int c = 0; c < BOARD_SIZE; ++c) {
+            if (grid[r][c] == Stone::Black) {
+                blackStones++;
+            } else if (grid[r][c] == Stone::White) {
+                whiteStones++;
+            }
+        }
+    }
+
     BoardScore score;
+    score.blackStones = blackStones;
+    score.whiteStones = whiteStones;
     score.blackTerritory = blackTerritory;
     score.whiteTerritory = whiteTerritory;
     score.blackCaptures = blackCaptures;
     score.whiteCaptures = whiteCaptures;
-    score.blackTotal = blackTerritory + blackCaptures;
-    score.whiteTotal = whiteTerritory + whiteCaptures;
+    score.komi = komi;
+    score.blackTotal = static_cast<float>(blackStones + blackTerritory);
+    score.whiteTotal = static_cast<float>(whiteStones + whiteTerritory) + komi;
     return score;
 }
