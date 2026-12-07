@@ -1,6 +1,7 @@
 #include "board.hpp"
 #include "../lib/raylib.h"
 #include "../UI Game/menu.hpp"
+#include "../UI Game/settings.hpp"
 #include "../Bot/bot.hpp"
 
 int main(){
@@ -13,13 +14,20 @@ int main(){
     SetTargetFPS(60);
 
     Board board;
+    board.initAudio();
     board.setTurn(1);
     board.updateLayout(screenWidth, screenHeight);
+    GameSettings settings;
+    board.setSoundEnabled(settings.soundEnabled);
+    board.setSoundVolume(settings.soundVolume);
+    board.komi = settings.komi;
     bool menuOpen = true;
+    bool settingsOpen = false;
     bool showScore = false;
 
     // 0: PvP, 1: Easy, 2: Medium, 3: Hard, 4: Adaptive
     int gameMode = 0;
+    int lastBotMode = 2;
     const char* modeNames[] = {"PvP", "Bot: Easy", "Bot: Medium", "Bot: Hard", "Bot: Adaptive"};
     float botDelayTimer = 0.0f;
 
@@ -32,78 +40,136 @@ int main(){
 
         Vector2 mouse = GetMousePosition();
 
-        if (menuOpen) {
-            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
-                IsPlayButtonClicked(mouse, GetPlayButton(screenWidth, screenHeight))) {
-                menuOpen = false;
+        const char* settingsHudText = "[O] Settings";
+        int settingsHudFontSize = 14;
+        int settingsHudWidth = MeasureText(settingsHudText, settingsHudFontSize);
+        Rectangle settingsHudRect = {
+            static_cast<float>(screenWidth - settingsHudWidth - 22),
+            33.0f,
+            static_cast<float>(settingsHudWidth + 12),
+            20.0f
+        };
+
+        if (settingsOpen) {
+            if (IsKeyPressed(KEY_O)) {
+                settingsOpen = false;
                 SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+            } else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                bool previewSound = false;
+                SettingsAction action = HandleSettingsClick(mouse, screenWidth, screenHeight, !menuOpen, settings, previewSound);
+                board.setSoundEnabled(settings.soundEnabled);
+                board.setSoundVolume(settings.soundVolume);
+                board.komi = settings.komi;
+                if (previewSound) {
+                    board.playStoneSound();
+                }
+                if (action == SettingsAction::Back) {
+                    settingsOpen = false;
+                    SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+                } else if (action == SettingsAction::MainMenu) {
+                    settingsOpen = false;
+                    menuOpen = true;
+                    board.reset();
+                    board.setTurn(1);
+                    showScore = false;
+                    botDelayTimer = 0.0f;
+                    SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+                }
+            }
+        } else if (menuOpen) {
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                MenuAction action = HandleMenuClick(mouse, screenWidth, screenHeight, gameMode, lastBotMode);
+                if (action == MenuAction::Play) {
+                    menuOpen = false;
+                    botDelayTimer = 0.0f;
+                    SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+                } else if (action == MenuAction::Settings) {
+                    settingsOpen = true;
+                    SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+                }
             }
         } else {
-            if (IsKeyPressed(KEY_M)) {
-                gameMode = (gameMode + 1) % 5;
-                botDelayTimer = 0.0f;
-            }
+            bool hudSettingsHovered = CheckCollisionPointRec(mouse, settingsHudRect);
+            SetMouseCursor(hudSettingsHovered ? MOUSE_CURSOR_POINTING_HAND : MOUSE_CURSOR_DEFAULT);
 
-            if (IsKeyPressed(KEY_S)) {
-                showScore = !showScore;
-            }
-
-            if (IsKeyPressed(KEY_R)) {
-                board.reset();
-                board.setTurn(1);
-                showScore = false;
-                botDelayTimer = 0.0f;
-            }
-
-            if (IsKeyPressed(KEY_U)) {
-                if (gameMode == 0) {
-                    board.undo();
-                } else {
-                    if (board.currentTurn == 1 && board.history.size() >= 2) {
-                        board.undo();
-                        board.undo();
-                    } else if (board.currentTurn == 2) {
-                        board.undo();
-                    }
-                }
-                botDelayTimer = 0.0f;
-            }
-
-            bool isBotTurn = (gameMode > 0) && (board.currentTurn == 2) && !board.isGameOver();
-
-            if (!isBotTurn && !board.isGameOver()) {
-                if (IsKeyPressed(KEY_P)) {
-                    board.pass();
+            if (IsKeyPressed(KEY_O) || (hudSettingsHovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))) {
+                settingsOpen = true;
+                SetMouseCursor(MOUSE_CURSOR_DEFAULT);
+            } else {
+                if (IsKeyPressed(KEY_M)) {
+                    gameMode = (gameMode + 1) % 5;
                     botDelayTimer = 0.0f;
                 }
-                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                    BoardPoint hoverPoint = board.ScreenToBoard(mouse);
-                    if (board.applyMove(hoverPoint)) {
+
+                if (IsKeyPressed(KEY_S)) {
+                    showScore = !showScore;
+                }
+
+                if (IsKeyPressed(KEY_R)) {
+                    board.reset();
+                    board.setTurn(1);
+                    showScore = false;
+                    botDelayTimer = 0.0f;
+                }
+
+                int humanTurn = settings.playerPlaysBlack ? 1 : 2;
+                int botTurn = settings.playerPlaysBlack ? 2 : 1;
+                Stone botStone = settings.playerPlaysBlack ? Stone::White : Stone::Black;
+
+                if (IsKeyPressed(KEY_U)) {
+                    if (gameMode == 0) {
+                        board.undo();
+                    } else {
+                        if (board.currentTurn == humanTurn && board.history.size() >= 2) {
+                            board.undo();
+                            board.undo();
+                        } else if (board.currentTurn == botTurn && board.canUndo()) {
+                            board.undo();
+                        }
+                    }
+                    botDelayTimer = 0.0f;
+                }
+
+                bool isBotTurn = (gameMode > 0) && (board.currentTurn == botTurn) && !board.isGameOver();
+
+                if (!isBotTurn && !board.isGameOver()) {
+                    if (IsKeyPressed(KEY_P)) {
+                        board.pass();
                         botDelayTimer = 0.0f;
                     }
-                }
-            } else if (isBotTurn) {
-                botDelayTimer += GetFrameTime();
-                if (botDelayTimer >= 0.25f) {
-                    BotLevel level = BotLevel::Adaptive;
-                    if (gameMode == 1) level = BotLevel::Easy;
-                    else if (gameMode == 2) level = BotLevel::Medium;
-                    else if (gameMode == 3) level = BotLevel::Hard;
-
-                    BoardPoint botMove = GoBot::chooseMove(board, Stone::White, level);
-                    if (botMove.r == -1 && botMove.c == -1) {
-                        board.pass();
-                    } else {
-                        board.applyMove(botMove);
+                    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                        BoardPoint hoverPoint = board.ScreenToBoard(mouse);
+                        if (board.applyMove(hoverPoint)) {
+                            botDelayTimer = 0.0f;
+                        }
                     }
-                    botDelayTimer = 0.0f;
+                } else if (isBotTurn) {
+                    botDelayTimer += GetFrameTime();
+                    if (botDelayTimer >= 0.25f) {
+                        BotLevel level = BotLevel::Adaptive;
+                        if (gameMode == 1) level = BotLevel::Easy;
+                        else if (gameMode == 2) level = BotLevel::Medium;
+                        else if (gameMode == 3) level = BotLevel::Hard;
+
+                        BoardPoint botMove = GoBot::chooseMove(board, botStone, level);
+                        if (botMove.r == -1 && botMove.c == -1) {
+                            board.pass();
+                        } else {
+                            board.applyMove(botMove);
+                        }
+                        botDelayTimer = 0.0f;
+                    }
                 }
             }
         }
 
         BeginDrawing();
             if (menuOpen) {
-                DrawMenu(mouse, screenWidth, screenHeight);
+                if (settingsOpen) {
+                    DrawSettings(mouse, screenWidth, screenHeight, false, settings);
+                } else {
+                    DrawMenu(mouse, screenWidth, screenHeight, gameMode);
+                }
             } else {
                 ClearBackground(RAYWHITE);
 
@@ -115,7 +181,8 @@ int main(){
                 }
 
                 // Ve quan co mo khi re chuot (Ghost stone)
-                if (!board.isGameOver() && !(gameMode > 0 && board.currentTurn == 2)) {
+                int botTurn = settings.playerPlaysBlack ? 2 : 1;
+                if (!settingsOpen && !board.isGameOver() && !(gameMode > 0 && board.currentTurn == botTurn)) {
                     BoardPoint hoverPoint = board.ScreenToBoard(mouse);
                     Stone currentTurnStone = (board.currentTurn == 1) ? Stone::Black : Stone::White;
                     board.DrawGhost(hoverPoint, currentTurnStone);
@@ -143,6 +210,11 @@ int main(){
                 int guideWidth = MeasureText(guideText, guideFontSize);
                 DrawText(guideText, screenWidth - guideWidth - 16, 16, guideFontSize, DARKGRAY);
 
+                bool hudHovered = !settingsOpen && CheckCollisionPointRec(mouse, settingsHudRect);
+                DrawRectangleRounded(settingsHudRect, 0.3f, 6, hudHovered ? ColorAlpha(DARKGRAY, 0.18f) : ColorAlpha(LIGHTGRAY, 0.35f));
+                DrawRectangleRoundedLinesEx(settingsHudRect, 0.3f, 6, 1.0f, hudHovered ? BLACK : GRAY);
+                DrawText(settingsHudText, static_cast<int>(settingsHudRect.x + 6.0f), 36, settingsHudFontSize, hudHovered ? BLACK : DARKGRAY);
+
                 if (showScore || board.isGameOver()) {
                     BoardScore score = board.calculateScore();
                     int boxW = 390;
@@ -167,10 +239,15 @@ int main(){
                     }
                     DrawText(resultText, boxX + 12, boxY + 51, 15, resultColor);
                 }
+
+                if (settingsOpen) {
+                    DrawSettings(mouse, screenWidth, screenHeight, true, settings);
+                }
             }
         EndDrawing();
     }
 
+    board.closeAudio();
     CloseWindow();
     return 0;
 }
